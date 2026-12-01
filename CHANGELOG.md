@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1 (2026-12-01)
+
+Argument validation, found by probing the CLI with awkward values. All of these now fail up front with a one-line error (exit 2) before the wrapped command starts:
+
+- `--fault` is validated in full for every call number. `delay:-1`, `delay:nan`, `delay:inf`, `exit:nan` and `truncate:-3` used to pass the early check and then crash inside the shim with a traceback on the call they fired on; `truncate:1.5` was silently floored.
+- `--fault hang@0` (or any `@K` below 1) never fired, because call numbers are 1-based, so the test passed without the fault it asked for. It is now an error.
+- `--speed` rejects negative, `nan`, `inf` and non-numeric values (they were silently treated as "instant"); `use_cassette(speed=...)` does the same.
+- A corrupt or wrong-version cassette in `replay`/`new` mode printed a traceback from inside every shimmed call and a misleading "0 call(s) intercepted"; it is now one `CassetteError` line before anything runs, and the file is left untouched.
+- `use_cassette(fault=...)` (and so the pytest `fault=` marker) validates the fault when the block is entered.
+- `tests/test_arguments.py`: 27 tests, 21 fail on 0.2.0.
+
 ## 0.2.0 (2026-11-16)
 
 - **`tapedeck diff`**: behavioural diff of two cassettes, or of one cassette against git `HEAD`. Compares requests, exit codes, ordered tool calls (Claude Code stream-json), file effects (with line diffs) and the final result (structurally when both sides are JSON); reports turns, cost and duration without failing. Request-aware alignment, `--fail-on`, `--ignore`, `--tool-key name`, `--ignore-flag`, `--json`. Python API: `tapedeck.diff_cassettes`.

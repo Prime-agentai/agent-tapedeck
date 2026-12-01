@@ -15,6 +15,7 @@ the first attempt hang and let the retry succeed.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import IO
@@ -40,20 +41,35 @@ class Fault:
         if not spec:
             return cls()
         spec, at, when = spec.partition("@")
+        # Validate the whole spec first, so a bad value is reported for any call number and
+        # not only on the call it would fire on (it used to crash mid-replay on that call).
+        fault = cls._parse_kind(spec)
         if at:
             try:
-                if int(when) != call_number:
-                    return cls()
+                target = int(when)
             except ValueError as exc:
                 raise FaultError(f"bad fault call number in {spec}@{when}") from exc
+            if target < 1:
+                raise FaultError(f"fault call number is 1-based, got {spec}@{when} (it would never fire)")
+            if target != call_number:
+                return cls()
+        return fault
+
+    @classmethod
+    def _parse_kind(cls, spec: str) -> "Fault":
         kind, _, arg = spec.partition(":")
         if kind in ("hang", "drop-effects"):
             return cls(kind)
         if kind in ("truncate", "exit", "delay"):
             try:
-                return cls(kind, float(arg))
+                value = float(arg)
             except ValueError as exc:
                 raise FaultError(f"fault {kind} needs a number, e.g. {kind}:1") from exc
+            if not math.isfinite(value) or value < 0:
+                raise FaultError(f"fault {kind} needs a finite number >= 0, got {arg!r}")
+            if kind != "delay" and value != int(value):
+                raise FaultError(f"fault {kind} needs a whole number, got {arg!r}")
+            return cls(kind, value)
         raise FaultError(f"unknown fault {kind!r}; expected hang, truncate:N, exit:N, delay:S, drop-effects")
 
 

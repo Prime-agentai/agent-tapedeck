@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -42,6 +43,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
+def _speed(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"must be a finite number >= 0 (0 = instant), got {text!r}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="tapedeck", description="Record and replay coding-agent CLIs for deterministic tests.")
     p.add_argument("--version", action="version", version=f"tapedeck {__version__}")
@@ -49,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     def runtime_opts(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("-c", "--cassette", required=True, type=Path)
-        sp.add_argument("--speed", type=float, default=0.0, help="0 = instant (default), 1 = recorded pace")
+        sp.add_argument("--speed", type=_speed, default=0.0, help="0 = instant (default), 1 = recorded pace")
         sp.add_argument("--fault", default="", help="hang | truncate:N | exit:N | delay:S | drop-effects, optional @K")
         sp.add_argument("--no-effects", action="store_true", help="do not record/replay file changes")
         sp.add_argument("--ignore-flag", action="append", default=None, help="flag whose value is volatile (repeatable)")
@@ -146,6 +157,8 @@ def cmd_single(args: argparse.Namespace) -> int:
     cmd = _strip_dashdash(args.cmd)
     if not cmd:
         raise ValueError(f"{args.command} needs the agent command after --, e.g. -- claude -p hi")
+    if args.fault:
+        Fault.parse(args.fault, 1)  # validate early
     program = Path(cmd[0]).name
     real = shutil.which(cmd[0])
     env = dict(os.environ, TAPEDECK_CASSETTE=str(args.cassette), TAPEDECK_MODE=args.mode,

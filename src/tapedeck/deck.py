@@ -7,6 +7,7 @@ child process, hits the cassette instead of the real tool (or records the real t
 from __future__ import annotations
 
 import json
+import math
 import os
 import shlex
 import shutil
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any, Iterator, MutableMapping, Sequence
 
 from .cassette import Cassette, Interaction
+from .player import Fault
 from .settings import MODES
 
 DEFAULT_BINS = ("claude", "codex", "gemini")
@@ -95,6 +97,13 @@ def use_cassette(
     environ = os.environ if environ is None else environ
     cassette = Path(path).resolve()
     effective = resolve_mode(mode, cassette)
+    # Fail here, with a clear message, instead of inside every shimmed call later.
+    if fault:
+        Fault.parse(fault, 1)
+    if not math.isfinite(speed) or speed < 0:
+        raise ValueError(f"speed must be a finite number >= 0, got {speed!r}")
+    if effective in ("replay", "new") and cassette.exists():
+        Cassette.load(cassette)  # a corrupt cassette is a CassetteError, not a traceback per call
     if effective == "record" and reset:
         Cassette().save(cassette)  # a recording session starts from an empty tape
     work = Path(tempfile.mkdtemp(prefix="tapedeck-"))
