@@ -64,7 +64,7 @@ def test_normalizer_scrubs_volatile_values(tmp_path: Path) -> None:
     text = (f"{tmp_path}/proj/a.py 123e4567-e89b-12d3-a456-426614174000 /tmp/pytest-of-bob/pytest-41/x "
             f"/home/someone/.cfg {CWD_TOKEN}/b tmpab12cd_9")
     out = n.text(text)
-    assert "<cwd>/a.py" in out and "<uuid>" in out and "<pytest>" in out and "<home>/.cfg" in out
+    assert "<cwd>/a.py" in out and "<uuid>" in out and "<pytest>" in out and "~/.cfg" in out
     assert "<cwd>/b" in out and "tmp<rand>" in out
 
 
@@ -247,5 +247,5 @@ def test_normalizer_replaces_whole_path_components_only() -> None:
     n = Normalizer(cwd="/work/proj", home="/home/user", tmp="/tmp")
     assert n.text("/tmp/tmpab12cd34/x.py") == "<tmp>/tmp<rand>/x.py"
     assert n.text("/tmp/tmpab12cd34/x.py") == n.text("/tmp/tmpzz99yy88/x.py")
-    assert n.text("/home/user/a /home/username/b") == "<home>/a /home/username/b"
+    assert n.text("/home/user/a /home/username/b") == "~/a /home/username/b"
     assert n.text("/work/proj/src /work/project") == "<cwd>/src /work/project"

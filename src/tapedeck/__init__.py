@@ -1,6 +1,6 @@
 """tapedeck: record and replay coding-agent CLIs (claude, codex, gemini) for deterministic tests."""
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 from .cassette import Cassette, CassetteError, Effect, Event, Interaction  # noqa: E402
 from .deck import Deck, use_cassette  # noqa: E402

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 (2026-12-08)
+
+Fix: a call with an argument (or stdin) under `$HOME` never replayed. The recorder writes the recording's HOME as `~`, but the matcher normalized the live HOME to `<home>`, so `--add-dir ~/.claude` on the tape could not match `--add-dir $HOME/.claude` live, whether or not HOME had changed. The matcher now maps the live HOME to `~` too, so it matches across machines and across a per-run sandbox HOME.
+
+- Surfaced by [FreeDaDon/tac](https://github.com/FreeDaDon/tac), whose agent runner now starts Claude Code with a fresh, empty HOME per run, `--setting-sources ""`, a pinned `--settings` file in the run dir, a `TAC_AGENT_RUN` env var, an empty scratch cwd and stdout read from a pipe.
+- `tests/test_isolated_home.py` records and replays that invocation shape with a different HOME on each side. It fails on 0.2.1 with a miss on the HOME path. The empty `--setting-sources ""` element and the temp-dir `--settings` path already worked, and the test now covers both.
+
 ## 0.2.1 (2026-12-01)
 
 Argument validation, found by probing the CLI with awkward values. All of these now fail up front with a one-line error (exit 2) before the wrapped command starts:
