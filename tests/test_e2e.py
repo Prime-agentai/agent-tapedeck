@@ -172,3 +172,15 @@ def test_cli_shim_and_errors(tmp_path: Path) -> None:
     assert run(CLI + ["ls", str(tmp_path / "nope.json")]).returncode == 2
     assert run(CLI + ["exec", "-c", "x.json", "--fault", "explode", "--", "true"]).returncode == 2
     assert run(CLI + ["synth", "-c", str(tmp_path / "s.json"), "--result", "x", "--write", "nocontent"]).returncode == 2
+
+
+def test_dotenv_and_url_credentials_never_reach_the_cassette(fake_bin: Path, workdir: Path, tmp_path: Path) -> None:
+    cassette = tmp_path / "c.json"
+    with use_cassette(cassette, mode="record", bins=["claude"]):
+        live = run(["claude", "-p", "x", "--leak-dotenv"])
+    assert "hunter2" in live.stdout and "pwyyyyyyyyyy" in live.stdout  # the live caller still sees the real output
+    text = cassette.read_text()
+    assert "hunter2" not in text and "pwyyyyyyyyyy" not in text
+    assert "DATABASE_PASSWORD=<redacted:env-assignment>" in text
+    assert "https://bot:<redacted:url-credentials>@github.com/acme/r.git" in text
+    assert run(CLI + ["scan", str(cassette)]).returncode == 0

@@ -31,6 +31,8 @@ FAKE_AGENT = textwrap.dedent(
     if "--leak" in args:
         dummy = "sk-" + "ant-" + "dummy" + "Z" * 24  # assembled at runtime: no token-shaped literal in the repo
         print("token " + dummy + " and " + os.environ.get("MY_API_KEY", ""), flush=True)
+    if "--leak-dotenv" in args:  # what an agent's `cat .env` / `git remote -v` prints; built at runtime too
+        print("DATABASE_" + "PASSWORD=" + "hunter2" + "x" * 8 + "\\norigin https://bot:" + "pw" + "y" * 10 + "@github.com/acme/r.git", flush=True)
     counter = os.environ.get("FAKE_COUNTER")
     n = 0
     if counter:

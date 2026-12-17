@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.3 (2026-12-17)
+
+Fix: cassettes, which are meant to be committed, carried common credentials through unredacted. A probe of 0.2.2 with what an agent's tools really print found 9 of 9 plausible secret shapes recorded verbatim and `tapedeck scan` passing the file. Prompted by reading [Kludex/cassetter](https://github.com/Kludex/cassetter), an HTTP cassette recorder that filters secrets by default.
+
+- New detectors, in both record-time redaction and `tapedeck scan`: JWTs, `scheme://user:password@host` URLs (database URLs, `git clone https://user:pw@...`; only the password is replaced, so the tape still shows scheme, user and host), `NAME_SECRET=value` lines such as `cat .env` or `env` print, npm `_authToken`, Stripe `sk_live_`/`rk_live_` (and `_test_`), Hugging Face `hf_`, GitLab `glpat-`, npm `npm_` and Slack webhook URLs.
+- Findings from patterns that match surrounding context print `***` rather than the first characters of the value.
+- Not flagged: `$VAR`/`${VAR}` references, `<redacted:...>` placeholders (so `scan` passes a tape that redaction already cleaned), values under 8 characters, `git@host:path`, `host:port` URLs. Still not covered: PEM key blocks and arbitrary high-entropy strings.
+- Heads up: `tapedeck scan` is stricter, so a cassette recorded with 0.2.2 that holds one of these shapes now fails the scan. Re-record it, or hand-edit the value.
+- `tests/test_redact_shapes.py` (39 tests, 23 fail on 0.2.2) and an end-to-end record test; 93 -> 133 tests. All fixtures are assembled at runtime.
+
 ## 0.2.2 (2026-12-08)
 
 Fix: a call with an argument (or stdin) under `$HOME` never replayed. The recorder writes the recording's HOME as `~`, but the matcher normalized the live HOME to `<home>`, so `--add-dir ~/.claude` on the tape could not match `--add-dir $HOME/.claude` live, whether or not HOME had changed. The matcher now maps the live HOME to `~` too, so it matches across machines and across a per-run sandbox HOME.

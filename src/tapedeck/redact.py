@@ -1,8 +1,10 @@
 """Keep credentials out of cassettes, which are meant to be committed.
 
 Two layers: (1) literal values of secret-looking environment variables present at record
-time, (2) well-known API token shapes. `scan_text()` runs the token detectors over an
-existing cassette so CI or a pre-commit hook can refuse a leaky one.
+time, (2) well-known token shapes, plus the forms credentials take in the text an agent's
+tools print: `NAME_SECRET=value` lines (`cat .env`), `scheme://user:password@host` URLs and
+JWTs. `scan_text()` runs the detectors over an existing cassette so CI or a pre-commit
+hook can refuse a leaky one.
 
 Not covered: PEM key blocks and arbitrary high-entropy strings. Pass extra literals with
 TAPEDECK_REDACT (comma-separated) or `Redactor(extra=[...])` for anything else.
@@ -25,6 +27,21 @@ PATTERNS: dict[str, re.Pattern[str]] = {
     "google-api-key": re.compile(r"AIza[0-9A-Za-z_\-]{35}"),
     "slack-token": re.compile(r"xox[abposr]-[A-Za-z0-9\-]{10,}"),
     "bearer-token": re.compile(r"(?i)(?<=bearer )[A-Za-z0-9._~+/\-]{20,}=*"),
+    "stripe-key": re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}"),
+    "npm-token": re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"),
+    "huggingface-token": re.compile(r"\bhf_[A-Za-z0-9]{30,}"),
+    "gitlab-token": re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}"),
+    "slack-webhook": re.compile(r"hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/(?P<secret>[A-Za-z0-9]{16,})"),
+    "jwt": re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"),
+    # Only the password part is replaced, so the tape still shows which scheme, user and host.
+    "url-credentials": re.compile(r"(?<=://)[^\s:/@\"'\\]+:(?P<secret>(?!<redacted:)[^\s/@\"'\\]{3,})(?=@[\w.\[\-])"),
+    # `NAME=value` where NAME says it is a secret: what `cat .env` or `env` prints. `$VAR`,
+    # `${VAR}`, `<redacted:..>` placeholders and short values are references or noise.
+    "env-assignment": re.compile(
+        r"(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIV(?:ATE)?_?KEY|ACCESS_KEY|CREDENTIALS?)"
+        r"[A-Z0-9_]*\s*=\s*\\?[\"']?(?P<secret>[^\s\"'\\$<{][^\s\"'\\]{7,})"
+    ),
+    "npm-auth-token": re.compile(r"_authToken\s*=\s*\\?[\"']?(?P<secret>[^\s\"'\\$<{][^\s\"'\\]{5,})"),
 }
 SECRET_ENV = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)", re.IGNORECASE)
 MIN_ENV_SECRET_LEN = 8
@@ -78,7 +95,7 @@ class Redactor:
         for secret, name in self._literals:
             value = value.replace(secret, f"<redacted:{name}>")
         for kind, pattern in PATTERNS.items():
-            value = pattern.sub(f"<redacted:{kind}>", value)
+            value = _redact(pattern, kind, value)
         return value
 
     def data(self, value: bytes) -> bytes:
@@ -95,8 +112,25 @@ def scan_text(value: str, where: str) -> list[Finding]:
     for kind, pattern in PATTERNS.items():
         for m in pattern.finditer(value):
             token = m.group(0)
-            findings.append(Finding(kind, where, f"{token[:6]}...{token[-2:]}" if len(token) > 10 else "***"))
+            # A pattern with a `secret` group matches surrounding context (a variable name, a
+            # URL); show nothing of the value then, since its first characters are the secret.
+            partial = "secret" in pattern.groupindex or len(token) <= 10
+            findings.append(Finding(kind, where, "***" if partial else f"{token[:6]}...{token[-2:]}"))
     return findings
+
+
+def _redact(pattern: re.Pattern[str], kind: str, value: str) -> str:
+    """Replace each match, or only its `secret` group when the pattern has one."""
+    mark = f"<redacted:{kind}>"
+    if "secret" not in pattern.groupindex:
+        return pattern.sub(mark, value)
+
+    def swap(m: re.Match[str]) -> str:
+        start, end = m.span("secret")
+        s0 = m.start()
+        return m.group(0)[: start - s0] + mark + m.group(0)[end - s0 :]
+
+    return pattern.sub(swap, value)
 
 
 def local_username() -> str:
