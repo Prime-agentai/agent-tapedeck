@@ -4,7 +4,7 @@
 
 Fix: a hand-edited, merged or generated cassette with the wrong shape crashed every command that reads it (`scan`, `ls`, `show`, `diff`, replay) with a Python traceback, and some shapes were read as a different request instead of being refused. Found by probing 0.2.3 with 30 malformed cassettes.
 
-- `interactions` that is not a list, an interaction that is not an object, a missing `program`, bad `request`/`response`/`events`/`effects` shapes, a body that is not valid base64, and a directory or a non-UTF-8 file given as the cassette now exit 2 with one line that names the file and the interaction (`c.json: interaction #1: interaction has no \`program\``).
+- `interactions` that is not a list, an interaction that is not an object, a missing `program`, bad `request`/`response`/`events`/`effects` shapes, a body that is not valid base64, and a directory or a non-UTF-8 file given as the cassette now exit 2 with one line that names the file and the interaction (`c.json: interaction #1: interaction has no `program``).
 - `request.argv` given as one string (`"-p hi"`) used to be split into characters and replayed as the call `- p   h i`; it is now an error. Non-string argv items, stdin or cwd, a non-integer or boolean `exit_code`, an event `fd` other than 1 or 2, and a negative, infinite or NaN `t`/`duration` (which would stall or poison a replay) are refused the same way.
 - Cassettes the recorder writes are unchanged and still load (all 133 earlier tests pass); `tests/test_cassette_shape.py`: 49 tests, 48 fail on 0.2.3; 133 -> 182 tests.
 
