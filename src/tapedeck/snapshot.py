@@ -79,7 +79,8 @@ def apply_effects(root: str | os.PathLike[str], effects: list[Effect]) -> None:
     for eff in effects:
         target = base / safe_relpath(eff.path)
         # Resolve symlinks in the parent chain too, so a planted link cannot redirect a write.
-        if not str(target.parent.resolve()).startswith(str(base)):
+        # Path containment, not a string prefix: `proj-evil` starts with `proj`.
+        if not target.parent.resolve().is_relative_to(base):
             raise PermissionError(f"effect path {eff.path!r} escapes {base}")
         if eff.op == "delete":
             target.unlink(missing_ok=True)
