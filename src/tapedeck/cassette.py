@@ -9,8 +9,10 @@ deleted under its working directory.
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import json
+import math
 import os
 import tempfile
 from contextlib import contextmanager
@@ -31,6 +33,42 @@ class CassetteError(Exception):
     """Raised for unreadable, unsupported or unsafe cassettes."""
 
 
+def _obj(value: Any, what: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise CassetteError(f"{what} must be an object, got {type(value).__name__}")
+    return value
+
+
+def _list(value: Any, what: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise CassetteError(f"{what} must be a list, got {type(value).__name__}")
+    return value
+
+
+def _str(value: Any, what: str) -> str:
+    if not isinstance(value, str):
+        raise CassetteError(f"{what} must be a string, got {type(value).__name__}")
+    return value
+
+
+def _num(value: Any, what: str) -> float:
+    """A finite number >= 0 (times and durations; NaN/inf would hang or poison a replay)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        raise CassetteError(f"{what} must be a finite number >= 0, got {value!r}")
+    return float(value)
+
+
+def _body(raw: dict[str, Any], what: str) -> bytes:
+    if "text" in raw:
+        return _str(raw["text"], f"{what}.text").encode("utf-8")
+    if "b64" in raw:
+        try:
+            return base64.b64decode(_str(raw["b64"], f"{what}.b64"), validate=True)
+        except binascii.Error as exc:
+            raise CassetteError(f"{what}.b64 is not valid base64 ({exc})") from None
+    raise CassetteError(f"{what} has neither `text` nor `b64`")
+
+
 @dataclass
 class Event:
     """One chunk of output (normally one line) written by the program."""
@@ -49,8 +87,11 @@ class Event:
 
     @classmethod
     def from_json(cls, raw: dict[str, Any]) -> "Event":
-        data = raw["text"].encode("utf-8") if "text" in raw else base64.b64decode(raw["b64"])
-        return cls(t=float(raw.get("t", 0.0)), fd=int(raw.get("fd", STDOUT)), data=data)
+        raw = _obj(raw, "event")
+        fd = raw.get("fd", STDOUT)
+        if isinstance(fd, bool) or fd not in (STDOUT, STDERR):
+            raise CassetteError(f"event.fd must be 1 (stdout) or 2 (stderr), got {fd!r}")
+        return cls(t=_num(raw.get("t", 0.0), "event.t"), fd=int(fd), data=_body(raw, "event"))
 
 
 @dataclass
@@ -79,18 +120,19 @@ class Effect:
 
     @classmethod
     def from_json(cls, raw: dict[str, Any]) -> "Effect":
+        raw = _obj(raw, "effect")
         op = raw.get("op", "write")
         if op not in ("write", "delete"):
             raise CassetteError(f"unknown effect op {op!r}")
+        if "path" not in raw:
+            raise CassetteError("effect has no `path`")
+        path = _str(raw["path"], "effect.path")
         data: bytes | None = None
         if op == "write":
-            if "text" in raw:
-                data = raw["text"].encode("utf-8")
-            elif "b64" in raw:
-                data = base64.b64decode(raw["b64"])
-            else:
-                raise CassetteError(f"write effect for {raw.get('path')!r} has no content")
-        return cls(path=raw["path"], op=op, data=data, executable=bool(raw.get("executable")))
+            if "text" not in raw and "b64" not in raw:
+                raise CassetteError(f"write effect for {path!r} has no content")
+            data = _body(raw, f"effect {path!r}")
+        return cls(path=path, op=op, data=data, executable=bool(raw.get("executable")))
 
 
 @dataclass
@@ -129,20 +171,36 @@ class Interaction:
 
     @classmethod
     def from_json(cls, raw: dict[str, Any]) -> "Interaction":
-        req, resp = raw.get("request", {}), raw.get("response", {})
+        raw = _obj(raw, "interaction")
+        if "program" not in raw:
+            raise CassetteError("interaction has no `program`")
+        req = _obj(raw.get("request", {}), "request")
+        resp = _obj(raw.get("response", {}), "response")
+        argv = _list(req.get("argv", []), "request.argv")
+        for i, arg in enumerate(argv):
+            _str(arg, f"request.argv[{i}]")
+        exit_code = resp.get("exit_code", 0)
+        if isinstance(exit_code, bool) or not isinstance(exit_code, int):
+            raise CassetteError(f"response.exit_code must be an integer, got {exit_code!r}")
+        match = raw.get("match")
+        if match is not None:
+            _obj(match, "match")
+        fault = raw.get("fault")
+        if fault is not None:
+            _str(fault, "fault")
         return cls(
-            program=raw["program"],
-            argv=list(req.get("argv", [])),
-            stdin=req.get("stdin", ""),
-            cwd=req.get("cwd", ""),
-            exit_code=int(resp.get("exit_code", 0)),
-            duration=float(resp.get("duration", 0.0)),
-            events=[Event.from_json(e) for e in resp.get("events", [])],
-            effects=[Effect.from_json(e) for e in resp.get("effects", [])],
-            match=raw.get("match"),
-            fault=raw.get("fault"),
-            recorded_at=raw.get("recorded_at", ""),
-            note=raw.get("note", ""),
+            program=_str(raw["program"], "program"),
+            argv=argv,
+            stdin=_str(req.get("stdin", ""), "request.stdin"),
+            cwd=_str(req.get("cwd", ""), "request.cwd"),
+            exit_code=exit_code,
+            duration=_num(resp.get("duration", 0.0), "response.duration"),
+            events=[Event.from_json(e) for e in _list(resp.get("events", []), "response.events")],
+            effects=[Effect.from_json(e) for e in _list(resp.get("effects", []), "response.effects")],
+            match=match,
+            fault=fault,
+            recorded_at=_str(raw.get("recorded_at", ""), "recorded_at"),
+            note=_str(raw.get("note", ""), "note"),
         )
 
 
@@ -155,7 +213,15 @@ class Cassette:
         p = Path(path)
         if not p.exists():
             return cls()
-        return cls.parse(p.read_text(encoding="utf-8"), str(p))
+        try:
+            text = p.read_text(encoding="utf-8")
+        except IsADirectoryError:
+            raise CassetteError(f"{p}: is a directory, not a cassette file") from None
+        except UnicodeDecodeError:
+            raise CassetteError(f"{p}: not a cassette (not valid UTF-8 text)") from None
+        except OSError as exc:
+            raise CassetteError(f"{p}: cannot read cassette ({exc.strerror or exc})") from None
+        return cls.parse(text, str(p))
 
     @classmethod
     def parse(cls, text: str, source: str = "<cassette>") -> "Cassette":
@@ -168,7 +234,16 @@ class Cassette:
         version = raw.get("version")
         if version != FORMAT_VERSION:
             raise CassetteError(f"{source}: unsupported cassette version {version!r}")
-        return cls([Interaction.from_json(i) for i in raw.get("interactions", [])])
+        items = raw.get("interactions", [])
+        if not isinstance(items, list):
+            raise CassetteError(f"{source}: `interactions` must be a list, got {type(items).__name__}")
+        out: list[Interaction] = []
+        for index, item in enumerate(items):
+            try:
+                out.append(Interaction.from_json(item))
+            except CassetteError as exc:
+                raise CassetteError(f"{source}: interaction #{index}: {exc}") from None
+        return cls(out)
 
     def to_json(self) -> dict[str, Any]:
         return {
