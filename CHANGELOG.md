@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.5 (2027-01-01)
+
+Fix: more of what an agent's tools print went into cassettes unredacted, and `tapedeck scan` passed the file. Probing 0.2.4 with 17 plausible shapes found 15 recorded verbatim (only a GitHub token and an uppercase `_SECRET=` line were caught).
+
+- New detectors, in both record-time redaction and `scan`: `Authorization: Basic|token ...` and `Proxy-Authorization`; `x-api-key`, `x-auth-token`, `x-access-token`; `Cookie:`/`Set-Cookie:` (`name=value` only); `curl -u user:password` (not `docker run -u root:root`); `--password`, `--token`, `--secret`, `--api-key` flags; `"password": "..."`, `"client_secret"`, `"accessToken"` and docker `config.json` `"auth"` fields; `AccountKey=`, `SharedAccessKey=`, `Password=`, `Pwd=` (connection strings and `?password=` in URLs); lowercase `name = value` lines from ini, `.env` and `~/.aws`-style files; SendGrid `SG.` and PyPI `pypi-AgE` tokens.
+- Each pattern reads the text both raw and inside a JSON-encoded string, since `scan` reads the cassette as JSON.
+- Not flagged: `$VAR`/`${VAR}`, `<redacted:...>` placeholders, UPPER_SNAKE values (an env var *name*, as in `"X-Api-Key": "ACME_KEY"`), `--password-stdin`, `max_tokens`/`tokenizer` style keys (the key must end with the keyword), code such as `token = get_token()` or `api_key = os.environ[...]`, and unquoted values without a digit in ini-style lines.
+- Measured on 413 README, docs, source and test files of our own repos: the new patterns found only real credential-shaped fixtures, plus one env-var-name config that is now exempt.
+- Still not covered: multi-line key blocks, unquoted YAML `password: x` and high-entropy strings.
+- Heads up: `tapedeck scan` is stricter, so a cassette recorded with 0.2.4 that holds one of these shapes now fails the scan. Re-record it, or hand-edit the value.
+- `tests/test_redact_headers.py`: 83 tests, 50 fail on 0.2.4; 188 -> 271 tests. All fixtures are assembled at runtime.
+
 ## 0.2.4 (2026-12-28)
 
 Security fix: replaying a cassette could write or delete files outside the replay directory. The containment check compared path *strings* (`str(parent.resolve()).startswith(str(base))`), so a symlink in the working directory that points at a sibling such as `proj-evil` (for base `proj`) passed it, and an effect `link/pwned.txt` was written, or `link/keep.txt` deleted, outside. It now uses `Path.is_relative_to`. Needs a symlink already present in the replay directory; the cassette alone cannot plant one. Found by trying the symlink/path-escape class of [mattpocock/sandcastle#1946 and #1951](https://github.com/mattpocock/sandcastle/issues/1946) on our own code. `tests/test_effect_containment.py`: 6 tests, 2 fail on 0.2.3.

@@ -6,8 +6,13 @@ tools print: `NAME_SECRET=value` lines (`cat .env`), `scheme://user:password@hos
 JWTs. `scan_text()` runs the detectors over an existing cassette so CI or a pre-commit
 hook can refuse a leaky one.
 
-Not covered: PEM key blocks and arbitrary high-entropy strings. Pass extra literals with
-TAPEDECK_REDACT (comma-separated) or `Redactor(extra=[...])` for anything else.
+Also covered: HTTP auth headers (`Authorization: Basic ...`, `x-api-key`, cookies), `curl -u`
+and `--password`-style flags, quoted JSON/config fields (`"password": "..."`, docker `auth`),
+connection strings (`AccountKey=`, `Password=`), lowercase AWS ini, SendGrid and PyPI tokens.
+
+Not covered: multi-line key blocks, unquoted YAML `password: x` and arbitrary high-entropy
+strings. Pass extra literals with TAPEDECK_REDACT (comma-separated) or
+`Redactor(extra=[...])` for anything else.
 """
 
 from __future__ import annotations
@@ -42,6 +47,46 @@ PATTERNS: dict[str, re.Pattern[str]] = {
         r"[A-Z0-9_]*\s*=\s*\\?[\"']?(?P<secret>[^\s\"'\\$<{][^\s\"'\\]{7,})"
     ),
     "npm-auth-token": re.compile(r"_authToken\s*=\s*\\?[\"']?(?P<secret>[^\s\"'\\$<{][^\s\"'\\]{5,})"),
+    "sendgrid-key": re.compile(r"\bSG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}"),
+    "pypi-token": re.compile(r"\bpypi-AgE[A-Za-z0-9_\-]{50,}"),
+    # Headers as `curl -v`, httpie or a logged request print them. `\\?` lets each pattern read
+    # the text both raw and inside a JSON-encoded string (which is what `scan` sees).
+    "authorization-header": re.compile(
+        r"(?i)\bauthorization\\?[\"']?\s*[:=]\s*\\?[\"']?(?:basic|token|apikey|api-key|key)\s+(?P<secret>[A-Za-z0-9+/_.~\-]{12,}=*)"
+    ),
+    "secret-header": re.compile(
+        r"(?i)\b(?:x-api-key|x-auth-token|x-access-token|api-key|apikey)\\?[\"']?\s*[:=]\s*\\?[\"']?"
+        r"(?![A-Z][A-Z0-9]*_[A-Z0-9_]*(?:[\"\'\\\s,;}]|$))(?P<secret>[A-Za-z0-9+/_.~\-]{16,}=*)"
+    ),
+    # A session cookie is a bearer credential. The `name=value` shape keeps prose out.
+    "cookie-header": re.compile(r"(?i)\b(?:set-)?cookie\\?[\"']?\s*:\s*\\?[\"']?(?P<secret>[\w.\-]+=[^\r\n\"'\\]{8,})"),
+    # `curl -u user:password` only: `docker run -u root:root` and `--user 1000:1000` are not secrets.
+    "curl-user": re.compile(
+        r"\bcurl\b[^\n|;&]*?\s(?:-u|--user)(?:\s+|=)\\?[\"']?[^\s:\"'\\$<]+:(?P<secret>[^\s\"'\\$<][^\s\"'\\]{2,})"
+    ),
+    "secret-flag": re.compile(
+        r"(?<![\w\-])--(?:password|passwd|token|secret|api-?key|client-secret|access-token|auth-token)(?:=|\s+)\\?[\"']?"
+        r"(?P<secret>[^\s\"'\\$<\-][^\s\"'\\]{5,})"
+    ),
+    # Azure storage strings, ODBC/MySQL `Password=`/`Pwd=`, `?password=` in a URL.
+    "connection-string": re.compile(
+        r"(?i)(?<![\w\-])(?:AccountKey|SharedAccessKey|Password|Pwd)=(?P<secret>[^;\s\"'&\\$<][^;\s\"'&\\]{5,})"
+    ),
+    # An UPPER_SNAKE value is the NAME of an environment variable, not a secret (`"X-Api-Key": "ACME_KEY"`).
+    # `"password": "..."` in JSON, a docker config.json `"auth": "<base64>"`. The key must END with
+    # the keyword, so `max_tokens` and `tokenizer` do not match.
+    "json-secret": re.compile(
+        r"(?i)\\?[\"']\w*(?:secret|password|passwd|pwd|api_?key|access_?key|access_?token|auth_?token|token|credentials?|auth)"
+        r"\\?[\"']\s*:\s*\\?[\"']"
+        r"(?![A-Z][A-Z0-9]*_[A-Z0-9_]*(?:[\"\'\\\s,;}]|$))(?P<secret>[^\"'\\\s$<{][^\"'\\\s]{7,})"
+    ),
+    # Lowercase `name = value` as an ini file, `.env` or `~/.aws`-style credentials file prints it.
+    # The name must END with the keyword and the value must contain a digit and be a plain word,
+    # so code such as `token = get_token()` or `api_key = os.environ[...]` is left alone.
+    "ini-secret": re.compile(
+        r"(?i)\b[\w.\-]*(?:secret|password|passwd|token|api_?key|access_?key)[ \t]*=[ \t]*\\?[\"']?"
+        r"(?=[A-Za-z0-9+/_.~=\-]*\d)(?P<secret>[A-Za-z0-9+/_.~=\-]{8,})(?=[\s\"'\\;,]|$)"
+    ),
 }
 SECRET_ENV = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)", re.IGNORECASE)
 MIN_ENV_SECRET_LEN = 8
